@@ -5,6 +5,7 @@ import pandas as pd
 import streamlit as st
 import plotly.express as px
 from harvestiq.ogd_prices import load_quotes, compare_lots
+from harvestiq.ogd_arrivals import load_arrivals
 
 ROOT=Path(__file__).resolve().parent
 OUT=ROOT/'outputs'
@@ -59,7 +60,7 @@ a.metric('Included lots',f'{len(f):,}')
 b.metric('Volume (kg)',f'{kg:,.0f}')
 c.metric('Gross / kg',f'₹{grossval/kg:,.2f}')
 d.metric('Net / kg',f'₹{net/kg:,.2f}')
-tabs=st.tabs(['Market performance','Matched markets','Public benchmark','Payment timing','Data quality'])
+tabs=st.tabs(['Market performance','Matched markets','Public benchmark','Payment timing','Data quality','Market arrivals'])
 green='#34734c'
 with tabs[0]:
     st.subheader('Realisation after deductions')
@@ -93,7 +94,7 @@ with tabs[2]:
     if (OUT/'ogd_price_quality.json').is_file():
         try:
             q, oq = load_quotes(OUT)
-            st.warning('Price-only OGD data; arrivals unavailable. Public grade is not equivalent to society size. Comparisons are indicative, not like-for-like grade matches.')
+            st.warning('Public grade is not equivalent to society size. Comparisons are indicative, not like-for-like grade matches. Market-day all-grade arrivals are separate from variety-level prices.')
             st.caption('Source: data.gov.in — Variety-wise Daily Market Prices Data of Commodity. Agmarknet standard INR/quintal converted to INR/kg; this export has no unit column.')
             st.markdown('[Government price data source](https://www.data.gov.in/resource/variety-wise-daily-market-prices-data-commodity)')
             qf=q[q.market.isin(markets)&q.variety.str.casefold().isin([v.casefold() for v in varieties])].copy()
@@ -155,7 +156,46 @@ with tabs[4]:
             _, quality = load_quotes(OUT)
             st.subheader('OGD price-only source coverage')
             st.dataframe(pd.DataFrame([{'Market':m,'Unique quotes':v['valid_unique_rows'],'Days reported':v['days_present'],'Days without records':v['days_missing']} for m,v in quality['coverage'].items()]),hide_index=True,width='stretch')
-            st.caption('Arrivals remain unavailable. Full public-data acceptance is pending.')
+            st.caption('Variety-price export does not contain arrivals. The separate Market arrivals tab uses all-grade market-day totals, when imported. Full public-data acceptance is pending.')
         except (OSError,ValueError,KeyError):
             st.warning('Price-only import could not be verified.')
     st.caption('Member-specific view unavailable until source member identifier and access control are agreed; no farmer names or phone numbers are included.')
+
+with tabs[5]:
+    st.subheader('Daily public market arrivals')
+    st.caption('All apple grades and varieties combined. Market and date filters apply; society variety/size selections do not filter these market totals.')
+    st.markdown('[Official Agmarknet all-grades report](https://agmarknet.gov.in/alltypeofreports)')
+    if not (OUT/'ogd_arrivals_quality.json').is_file():
+        st.info('No verified arrivals import available. Follow docs/AGMARKNET_ARRIVALS.md.')
+    else:
+        try:
+            av, aq=load_arrivals(OUT)
+            av=av[av.market.isin(markets)].copy()
+            if len(interval)==2:
+                av=av[pd.to_datetime(av.date).dt.date.between(*interval)]
+            if av.empty:
+                st.info('No reported market-day arrivals in this selection.')
+            else:
+                av['weighted_modal_inr_kg']=av.weighted_modal_rs_qtl/100
+                a,b,c=st.columns(3)
+                a.metric('Reported market-days',f'{len(av):,}')
+                b.metric('Reported arrivals (tonnes)',f'{av.arrival_tonnes.sum():,.2f}')
+                c.metric('Markets with reports',f'{av.market.nunique()}')
+                st.plotly_chart(px.scatter(av,x='date',y='arrival_tonnes',color='market',
+                    labels={'date':'Report date','arrival_tonnes':'Arrivals (metric tonnes)'}),width='stretch')
+                st.subheader('All-grades weighted modal price')
+                st.plotly_chart(px.scatter(av,x='date',y='weighted_modal_inr_kg',color='market',
+                    labels={'date':'Report date','weighted_modal_inr_kg':'Weighted modal price (INR/kg)'}),width='stretch')
+                av['month']=pd.to_datetime(av.date).dt.strftime('%Y-%m')
+                monthly=av.groupby(['month','market'],as_index=False).arrival_tonnes.sum()
+                st.subheader('Monthly reported arrivals')
+                st.plotly_chart(px.bar(monthly,x='month',y='arrival_tonnes',color='market',barmode='group',
+                    labels={'month':'Month','arrival_tonnes':'Reported tonnes'}),width='stretch')
+                st.dataframe(av.drop(columns=['month']),hide_index=True,width='stretch')
+            st.subheader('Coverage across the requested year')
+            st.dataframe(pd.DataFrame([{'Market':m,'Days reported':v['days_reported'],
+                'Days without records':v['days_missing'],'Reported tonnes':float(v['reported_arrival_tonnes'])}
+                for m,v in aq['coverage'].items()]),hide_index=True,width='stretch')
+            st.caption('Missing dates are not treated as zero. Monthly totals reflect reported days only; source quantities are not independently audited. All-grades totals are never allocated to individual varieties or society sizes.')
+        except (OSError,ValueError,KeyError):
+            st.error('Arrival import missing or invalid. Rerun the documented import command.')
