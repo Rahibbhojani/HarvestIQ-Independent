@@ -4,6 +4,7 @@ import json
 import pandas as pd
 import streamlit as st
 import plotly.express as px
+from harvestiq.ogd_prices import load_quotes, compare_lots
 
 ROOT=Path(__file__).resolve().parent
 OUT=ROOT/'outputs'
@@ -89,12 +90,45 @@ with tabs[1]:
     st.caption('EL and XL remain separate pending client decision. No causal or comparative claim outside matched groups.')
 with tabs[2]:
     st.subheader('Daily public mandi benchmark')
-    p=select(gross,'dispatch_date')
-    available=p[p.public_modal_per_kg.notna()]
-    if available.empty: st.info('No verified matching Apple public-market quotes available. Price gaps stay blank; no imputation.')
-    else: st.plotly_chart(px.scatter(available,x='public_modal_per_kg',y='gross_per_kg',color='market',hover_data=['variety','size','dispatch_date']),width="stretch")
-    st.dataframe(p,hide_index=True,width="stretch")
-    st.caption('Public prices converted ₹/quintal → ₹/kg; exact market, variety and dispatch date only.')
+    if (OUT/'ogd_price_quality.json').is_file():
+        try:
+            q, oq = load_quotes(OUT)
+            st.warning('Price-only OGD data; arrivals unavailable. Public grade is not equivalent to society size. Comparisons are indicative, not like-for-like grade matches.')
+            st.caption('Source: data.gov.in — Variety-wise Daily Market Prices Data of Commodity. Agmarknet standard INR/quintal converted to INR/kg; this export has no unit column.')
+            st.markdown('[Government price data source](https://www.data.gov.in/resource/variety-wise-daily-market-prices-data-commodity)')
+            qf=q[q.market.isin(markets)&q.variety.str.casefold().isin([v.casefold() for v in varieties])].copy()
+            if len(interval)==2:
+                qf=qf[pd.to_datetime(qf.date).dt.date.between(*interval)]
+            p=compare_lots(f,q)
+            available=p[p.public_modal_per_kg.notna()]
+            a,b,c=st.columns(3)
+            a.metric('Public quotes in selection',f'{len(qf):,}')
+            b.metric('Matched society groups',f'{len(available):,}')
+            c.metric('Groups without unique quote',f'{len(p)-len(available):,}')
+            if not qf.empty:
+                st.subheader('Reported modal prices')
+                qf['Modal INR/kg']=qf.modal_rs_qtl/100
+                qf['Series']=qf.market+' · '+qf.variety+' · '+qf.grade
+                # Mark reported days, not interpolated data or missing-day zeroes.
+                st.plotly_chart(px.scatter(qf,x='date',y='Modal INR/kg',color='Series',hover_data=['market','variety','grade']),width='stretch')
+            if available.empty:
+                st.info('No unique quote matches the selected society groups.')
+            else:
+                st.subheader('Society gross versus public modal')
+                st.plotly_chart(px.scatter(available,x='public_modal_per_kg',y='gross_per_kg',color='market',hover_data=['variety','size','public_grade','dispatch_date'],labels={'public_modal_per_kg':'Public modal INR/kg','gross_per_kg':'Society gross INR/kg'}),width='stretch')
+            st.dataframe(p,hide_index=True,width='stretch')
+            st.caption('Blank prices remain missing. Size filter applies to society lots only, not government quotes. No arrivals weighting or imputation.')
+            st.subheader('Public source coverage')
+            st.dataframe(pd.DataFrame([{'Market':m,'Unique quotes':v['valid_unique_rows'],'Days reported':v['days_present'],'Days without records':v['days_missing']} for m,v in oq['coverage'].items()]),hide_index=True,width='stretch')
+        except (OSError,ValueError,KeyError) as exc:
+            st.error('OGD price import is missing or invalid. Rerun the documented import command.')
+    else:
+        p=select(gross,'dispatch_date')
+        available=p[p.public_modal_per_kg.notna()]
+        if available.empty: st.info('No verified matching Apple public-market quotes available. Price gaps stay blank; no imputation.')
+        else: st.plotly_chart(px.scatter(available,x='public_modal_per_kg',y='gross_per_kg',color='market',hover_data=['variety','size','dispatch_date']),width='stretch')
+        st.dataframe(p,hide_index=True,width='stretch')
+        st.caption('Public prices converted INR/quintal to INR/kg; exact market, variety and dispatch date only.')
 with tabs[3]:
     st.subheader('Agent payment timing')
     st.info('Recorded payment date is not proof of full receipt. Missing or negative delays are not guessed.')
@@ -114,5 +148,14 @@ with tabs[4]:
     st.dataframe(reasons,hide_index=True,width="stretch")
     st.caption('Reason counts overlap; row statuses reconcile exactly.')
     coverage=report['market_quality']['coverage']
+    st.caption('Full price + arrivals pipeline coverage (separate from the price-only OGD import):')
     if coverage: st.dataframe(pd.DataFrame([{'Market':m,'Days present':v['days_present'],'Days missing':v['days_missing']} for m,v in coverage.items()]),hide_index=True,width="stretch")
+    if (OUT/'ogd_price_quality.json').is_file():
+        try:
+            _, quality = load_quotes(OUT)
+            st.subheader('OGD price-only source coverage')
+            st.dataframe(pd.DataFrame([{'Market':m,'Unique quotes':v['valid_unique_rows'],'Days reported':v['days_present'],'Days without records':v['days_missing']} for m,v in quality['coverage'].items()]),hide_index=True,width='stretch')
+            st.caption('Arrivals remain unavailable. Full public-data acceptance is pending.')
+        except (OSError,ValueError,KeyError):
+            st.warning('Price-only import could not be verified.')
     st.caption('Member-specific view unavailable until source member identifier and access control are agreed; no farmer names or phone numbers are included.')
