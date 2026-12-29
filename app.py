@@ -33,6 +33,11 @@ def data(name):
     p=OUT/f'{name}.parquet'
     return read_data(name,p.stat().st_mtime_ns)
 report=json.loads((OUT/'quality_report.json').read_text())
+if report.get('freight_rule_version')!='column_then_remarks_v1':
+    st.warning('The existing build uses an older freight rule. Rebuild with the original private client ZIP before reviewing figures.')
+    st.code('python -m harvestiq.build --client-zip data/raw/KHAGS_apple_pattis_Dec25_Nov26.zip')
+    st.stop()
+
 st.warning('PROVISIONAL ANALYSIS — excludes rows awaiting business-rule confirmation; not a complete year or accepted release.')
 lots=data('lot_measures')
 weekly=data('weekly_metrics')

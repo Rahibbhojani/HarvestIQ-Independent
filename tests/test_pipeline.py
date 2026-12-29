@@ -17,11 +17,32 @@ def test_normalize():
     assert not errors and corrections
     assert v['quantity_kg']==24 and v['net_value']==2111 and v['payment_days']==5
     assert 'PARTY_NAME' not in v
-@pytest.mark.parametrize('field,value,expected',[('FREIGHT','120','unresolved_freight_unit'),('RATE','6000','quantity_or_rate_outside_rules'),('REMARKS','freight 110/box','conflicting_freight_remark'),('AMOUNT','9999','recorded_amount_mismatch_over_1pct'),('COMMISSION','101%','invalid_commission')])
+@pytest.mark.parametrize('field,value,expected',[('FREIGHT','120','unresolved_freight_unit'),('RATE','6000','quantity_or_rate_outside_rules'),('AMOUNT','9999','recorded_amount_mismatch_over_1pct'),('COMMISSION','101%','invalid_commission')])
 def test_hold_ambiguous(field,value,expected):
     r=synthetic();r[field]=value
     result,errors,_=normalize(r,'LOT00001','AG001')
     assert result is None and expected in errors
+
+@pytest.mark.parametrize('column,remarks,expected,reason',[
+    ('120/box','freight 110/box',120,'freight_column_overrides_remark'),
+    ('','freight 40/box',40,'freight_from_remarks_column_blank'),
+    ('0/kg','freight 5/kg',0,'freight_column_overrides_remark'),
+])
+def test_freight_precedence(column,remarks,expected,reason):
+    r=synthetic();r.update(FREIGHT=column,REMARKS=remarks)
+    result,errors,corrections=normalize(r,'LOT00001','AG001')
+    assert not errors and result['freight']==expected and reason in corrections
+
+@pytest.mark.parametrize('column,remarks,reason',[
+    ('','','missing_explicit_freight'),
+    ('120','freight 120/box','unresolved_freight_unit'),
+    ('bad','freight 40/box','unresolved_freight_unit'),
+    ('','freight 40/box; freight 50/box','conflicting_freight_remarks'),
+])
+def test_unresolved_freight(column,remarks,reason):
+    r=synthetic();r.update(FREIGHT=column,REMARKS=remarks)
+    result,errors,_=normalize(r,'LOT00001','AG001')
+    assert result is None and reason in errors
 
 def fixture_zip(path):
     row=synthetic()

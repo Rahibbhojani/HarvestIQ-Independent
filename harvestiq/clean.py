@@ -47,20 +47,20 @@ def normalize(r,lot,agent):
     delta=abs(D(r['AMOUNT'])-implied)/implied
     if delta>D('0.01'): return None,['recorded_amount_mismatch_over_1pct'],[]
     if delta>0: corrections.append('recorded_amount_rounding_difference')
+    # Client clarification: column is authoritative; remarks only when blank.
+    # Never infer missing units or market defaults.
     fc=r['FREIGHT'].strip(); rawremarks=r['REMARKS'].lower()
-    rm=re.search(r'freight\s+(\d+(?:\.\d+)?/(?:kg|box))',rawremarks)
-    freight_remark=parse_freight(rm[1]) if rm else None
-    freight=parse_freight(fc) if fc else None
-    if fc and freight is None:
-        if freight_remark is not None and re.fullmatch(r'\d+(?:\.\d+)?',fc) and rm[1].split('/')[0]==fc:
-            freight=freight_remark; corrections.append('freight_unit_from_matching_remark')
-        else: return None,['unresolved_freight_unit'],[]
-    if freight is not None and freight_remark is not None and freight!=freight_remark: return None,['conflicting_freight_remark'],[]
-    if freight is None: freight=freight_remark
-    if freight is None:
-        defaults={'Azadpur':D(120)/24,'Parala':D(40)/24,'Bhattakufar':D(40)/24}
-        if market not in defaults: return None,['no_agreed_default_freight'],[]
-        freight=defaults[market]; corrections.append('BRD_default_freight')
+    remarks_values={parse_freight(m) for m in re.findall(r'freight\s+(\d+(?:\.\d+)?/(?:kg|box))',rawremarks)}
+    if fc:
+        freight=parse_freight(fc)
+        if freight is None: return None,['unresolved_freight_unit'],[]
+        if any(x != freight for x in remarks_values):
+            corrections.append('freight_column_overrides_remark')
+    else:
+        if len(remarks_values)>1: return None,['conflicting_freight_remarks'],[]
+        if not remarks_values: return None,['missing_explicit_freight'],[]
+        freight=next(iter(remarks_values))
+        corrections.append('freight_from_remarks_column_blank')
     cc=r['COMMISSION'].strip(); commission=parse_percent(cc) if cc else None
     if cc and commission is None: return None,['invalid_commission'],[]
     rm2=re.search(r'commission\s+(\d+(?:\.\d+)?%)',rawremarks)

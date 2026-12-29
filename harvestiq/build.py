@@ -61,7 +61,7 @@ def build(client_zip,out,mapped=None,provenance=None):
     public_matches=con.execute('SELECT count(*) FROM gross_vs_public WHERE public_modal_per_kg IS NOT NULL').fetchone()[0]
     # Aggregate data only, no raw row values.
     issues=ledger.reason_codes.str.split(';').explode().value_counts().to_dict()
-    report={'stage':'provisional independent build – client rules not approved','source_rows':len(ledger),'source_hashes':source['months'],'status_counts':ledger.status.value_counts().to_dict(),'reason_counts':issues,'market_quality':quality,
+    report={'freight_rule_version':'column_then_remarks_v1','stage':'provisional independent build – client rules not approved','source_rows':len(ledger),'source_hashes':source['months'],'status_counts':ledger.status.value_counts().to_dict(),'reason_counts':issues,'market_quality':quality,
             'measures':dict(zip(['lots','kg','gross','net','net_per_kg'],summary)),
             'matched_weekly_pairs':matches,'public_quote_matches':public_matches,
             'release_ready':False,'release_blockers':['Client design and outstanding rule approvals','Member identity and full payment definition unresolved','Public price provenance and actual coverage review','Team repository and release acceptance']}
