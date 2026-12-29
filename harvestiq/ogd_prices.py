@@ -17,6 +17,8 @@ ALIASES = {
     ('NCT of Delhi', 'Delhi', 'Azadpur APMC'): 'Azadpur',
     ('Himachal Pradesh', 'Shimla', 'SMY Parala'): 'Parala',
     ('Himachal Pradesh', 'Shimla', 'SMY Bhattakufar'): 'Bhattakufar',
+    ('Chandigarh', 'Chandigarh', 'Chandigarh'): 'Chandigarh',
+    ('Chandigarh', 'Chandigarh', 'APMC Chandigarh'): 'Chandigarh',
 }
 FIELDS = ['date', 'market', 'variety', 'grade', 'min_rs_qtl', 'modal_rs_qtl', 'max_rs_qtl']
 REQUIRED = {'Arrival_Date', 'Commodity', 'District', 'Grade', 'Market', 'Max_Price',
@@ -69,7 +71,7 @@ def import_prices(paths, out, download_date):
         raise ValueError('No valid required market price observations')
     all_days = {(START+timedelta(days=i)).isoformat() for i in range((END-START).days+1)}
     coverage = {}
-    for m in MARKETS:
+    for m in (*MARKETS,'Chandigarh'):
         market_rows = [r for r in rows if r['market']==m]
         days = {r['date'] for r in market_rows}
         coverage[m] = {'source_rows':counts[m], 'valid_unique_rows':len(market_rows),
@@ -104,29 +106,53 @@ def load_quotes(out):
 
 
 def compare_lots(lots, public):
-    """A unique day/market/variety quote only; public grade is NOT society size."""
-    import pandas as pd
-    g = lots.groupby(['market','variety','size','dispatch_date'],as_index=False).agg(
-        kg=('quantity_kg','sum'), gross_value=('gross_value','sum'))
-    g['gross_per_kg'] = g.gross_value/g.kg
-    g['dispatch_date'] = pd.to_datetime(g.dispatch_date).dt.strftime('%Y-%m-%d')
-    g['variety_key'] = g.variety.str.casefold()
-    q = public.copy()
-    q['variety_key'] = q.variety.str.casefold()
-    q = q.rename(columns={'date':'dispatch_date','grade':'public_grade'})
-    keys = ['market','variety_key','dispatch_date']
-    # Multiple grades or case collisions are ambiguous; no arbitrary selection.
-    q = q.loc[~q.duplicated(keys,keep=False)].copy()
-    for col in ('min','modal','max'):
-        q[f'public_{col}_per_kg'] = q[f'{col}_rs_qtl']/100
-    cols = ['public_grade','public_min_per_kg','public_modal_per_kg','public_max_per_kg']
-    g = g.merge(q[keys+cols],on=keys,how='left',validate='many_to_one')
-    g['gross_gap_per_kg'] = g.gross_per_kg-g.public_modal_per_kg
-    g['match_status'] = g.public_modal_per_kg.notna().map({
-        True:'Day/market/variety match; grade vs size unverified',
-        False:'No unique matching public quote'})
-    return g.drop(columns=['gross_value','variety_key'])
+    """One output per eligible lot; net vs public modal, not a grower assignment.
 
+    CA store uses the mean of unique Azadpur daily modal quotes in the sale
+    month for the same variety, an explicit provisional benchmark assumption.
+    Other markets use exact market/day/variety. No missing quote is imputed.
+    """
+    import pandas as pd
+    cols=['lot_code','market','variety','size','dispatch_date','quantity_kg',
+          'net_value','commission','freight','labour']
+    g=lots[cols].copy()
+    if not g.lot_code.is_unique:
+        raise ValueError('Eligible lot code must be unique')
+    g['net_per_kg']=g.net_value/g.quantity_kg
+    g['dispatch_date']=pd.to_datetime(g.dispatch_date).dt.strftime('%Y-%m-%d')
+    g['sale_month']=g.dispatch_date.str[:7]
+    g['variety_key']=g.variety.str.casefold()
+    q=public.copy()
+    q['variety_key']=q.variety.str.casefold()
+    q['date']=pd.to_datetime(q.date).dt.strftime('%Y-%m-%d')
+    q['sale_month']=q.date.str[:7]
+    q['public_modal_per_kg']=pd.to_numeric(q.modal_rs_qtl)/100
+    q=q.rename(columns={'grade':'public_grade','date':'dispatch_date'})
+    keys=['market','variety_key','dispatch_date']
+    q=q.loc[~q.duplicated(keys,keep=False)]
+    daily=g[g.market!='CA store'].merge(
+        q[keys+['public_grade','public_modal_per_kg']],on=keys,how='left',
+        validate='many_to_one')
+    daily['benchmark_market']=daily.market
+    daily['benchmark_days']=daily.public_modal_per_kg.notna().astype(int)
+    daily['match_status']=daily.public_modal_per_kg.notna().map({
+        True:'Exact market/day/variety; public grade vs size unverified',
+        False:'Unmatched: no unique public market/day/variety quote'})
+    month_keys=['sale_month','variety_key']
+    monthly=q[q.market=='Azadpur'].groupby(month_keys,as_index=False).agg(
+        public_modal_per_kg=('public_modal_per_kg','mean'),
+        benchmark_days=('dispatch_date','nunique'))
+    ca=g[g.market=='CA store'].merge(monthly,on=month_keys,how='left',validate='many_to_one')
+    ca['benchmark_market']='Azadpur'
+    ca['public_grade']='Mixed/unspecified; daily unique variety quotes'
+    ca['benchmark_days']=ca.benchmark_days.fillna(0).astype(int)
+    ca['match_status']=ca.public_modal_per_kg.notna().map({
+        True:'Azadpur sale-month mean of unique daily quotes (provisional)',
+        False:'Unmatched: no unique Azadpur quote in sale month'})
+    result=pd.concat([daily,ca],ignore_index=True)
+    result['net_gap_per_kg']=result.net_per_kg-result.public_modal_per_kg
+    assert len(result)==len(g) and result.lot_code.is_unique
+    return result.drop(columns=['variety_key']).sort_values('lot_code').reset_index(drop=True)
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)

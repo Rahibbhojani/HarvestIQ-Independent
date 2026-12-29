@@ -33,8 +33,8 @@ def data(name):
     p=OUT/f'{name}.parquet'
     return read_data(name,p.stat().st_mtime_ns)
 report=json.loads((OUT/'quality_report.json').read_text())
-if report.get('freight_rule_version')!='column_then_remarks_v1':
-    st.warning('The existing build uses an older freight rule. Rebuild with the original private client ZIP before reviewing figures.')
+if report.get('freight_rule_version')!='column_then_remarks_v1' or report.get('design_rule_version')!='net_el_xl_v2':
+    st.warning('The existing build uses older design rules. Rebuild with the original private client ZIP before reviewing figures.')
     st.code('python -m harvestiq.build --client-zip data/raw/KHAGS_apple_pattis_Dec25_Nov26.zip')
     st.stop()
 
@@ -42,7 +42,7 @@ st.warning('PROVISIONAL ANALYSIS — excludes rows awaiting business-rule confir
 lots=data('lot_measures')
 weekly=data('weekly_metrics')
 matched=data('matched_markets')
-gross=data('gross_vs_public')
+
 delays=data('agent_delays')
 st.sidebar.title('Filter analysis')
 markets=st.sidebar.multiselect('Market',sorted(lots.market.unique()),default=sorted(lots.market.unique()))
@@ -63,19 +63,20 @@ kg=f.quantity_kg.sum(); grossval=f.gross_value.sum(); net=f.net_value.sum()
 a,b,c,d=st.columns(4)
 a.metric('Included lots',f'{len(f):,}')
 b.metric('Volume (kg)',f'{kg:,.0f}')
-c.metric('Gross / kg',f'₹{grossval/kg:,.2f}')
+c.metric('Deductions / kg',f'₹{(grossval-net)/kg:,.2f}')
 d.metric('Net / kg',f'₹{net/kg:,.2f}')
 tabs=st.tabs(['Market performance','Matched markets','Public benchmark','Payment timing','Data quality','Market arrivals'])
 green='#34734c'
 with tabs[0]:
     st.subheader('Realisation after deductions')
     g=f.groupby('market',as_index=False)[['quantity_kg','gross_value','net_value','commission','freight','labour']].sum()
-    g['Gross / kg']=g.gross_value/g.quantity_kg; g['Net / kg']=g.net_value/g.quantity_kg
-    chart=g.melt(id_vars='market',value_vars=['Gross / kg','Net / kg'],var_name='Measure',value_name='₹/kg')
-    fig=px.bar(chart,x='market',y='₹/kg',color='Measure',barmode='group',color_discrete_sequence=['#a5b9a1',green])
+    g['Net / kg']=g.net_value/g.quantity_kg
+    for c in ['commission','freight','labour']:
+        g[c+' / kg']=g[c]/g.quantity_kg
+    fig=px.bar(g.sort_values('Net / kg',ascending=False),x='market',y='Net / kg',color_discrete_sequence=[green])
     st.plotly_chart(fig,width="stretch")
     st.caption('Volume-weighted figures, not an unweighted average of lots. Markets may have different variety/size/week mixes; use Matched markets for a fair comparison.')
-    st.dataframe(g[['market','quantity_kg','Gross / kg','Net / kg','commission','freight','labour']],hide_index=True,width="stretch")
+    st.dataframe(g[['market','quantity_kg','Net / kg','commission / kg','freight / kg','labour / kg','commission','freight','labour']],hide_index=True,width="stretch")
     st.subheader('Weekly market volume')
     f2=f.groupby(['week_start','market'],as_index=False).quantity_kg.sum()
     st.plotly_chart(px.line(f2,x='week_start',y='quantity_kg',color='market',markers=True,labels={'week_start':'Week beginning','quantity_kg':'kg'}),width="stretch")
@@ -84,6 +85,17 @@ with tabs[0]:
     st.subheader('Size share by variety')
     st.plotly_chart(px.bar(size_mix,x='variety',y='share',color='size',labels={'share':'Share by weight'}),width="stretch")
 with tabs[1]:
+    st.subheader('Comparable mandi groups')
+    comp=f[f.market!='CA store'].groupby(
+        ['variety','size','week_start','market'],as_index=False)[
+        ['quantity_kg','net_value','commission','freight','labour']].sum()
+    keys=['variety','size','week_start']
+    comp=comp[comp.groupby(keys).market.transform('nunique').ge(2)].copy()
+    comp['Net / kg']=comp.net_value/comp.quantity_kg
+    for c in ['commission','freight','labour']:
+        comp[c+' / kg']=comp[c]/comp.quantity_kg
+    if comp.empty: st.info('No comparable mandi groups in this selection.')
+    else: st.dataframe(comp,hide_index=True,width='stretch')
     st.subheader('Azadpur versus Parala')
     st.caption('Exact variety, size and Monday-start week matches; both markets must have eligible lots. Date filter is applied to week start.')
     m=select(matched,'week_start',market=False)
@@ -93,24 +105,24 @@ with tabs[1]:
         st.dataframe(m,hide_index=True,width="stretch")
         m2=m.copy();m2['stratum']=m2['variety']+' · '+m2['size']+' · '+m2['week_start']
         st.plotly_chart(px.bar(m2,x='stratum',y='azadpur_minus_parala',color='azadpur_minus_parala',color_continuous_scale=['#b56b4a','#e7e7e7',green],labels={'azadpur_minus_parala':'Azadpur less Parala (₹/kg)','stratum':'Matched group'}),width="stretch")
-    st.caption('EL and XL remain separate pending client decision. No causal or comparative claim outside matched groups.')
+    st.caption('EL and XL are grouped as XL for comparison. No causal or comparative claim outside matched groups.')
 with tabs[2]:
-    st.subheader('Daily public mandi benchmark')
+    st.subheader('Net realisation versus public mandi benchmark')
     if (OUT/'ogd_price_quality.json').is_file():
         try:
             q, oq = load_quotes(OUT)
             st.warning('Public grade is not equivalent to society size. Comparisons are indicative, not like-for-like grade matches. Market-day all-grade arrivals are separate from variety-level prices.')
             st.caption('Source: data.gov.in — Variety-wise Daily Market Prices Data of Commodity. Agmarknet standard INR/quintal converted to INR/kg; this export has no unit column.')
             st.markdown('[Government price data source](https://www.data.gov.in/resource/variety-wise-daily-market-prices-data-commodity)')
-            qf=q[q.market.isin(markets)&q.variety.str.casefold().isin([v.casefold() for v in varieties])].copy()
+            qf=q[q.market.isin(set(markets)|({'Azadpur'} if 'CA store' in markets else set()))&q.variety.str.casefold().isin([v.casefold() for v in varieties])].copy()
             if len(interval)==2:
                 qf=qf[pd.to_datetime(qf.date).dt.date.between(*interval)]
             p=compare_lots(f,q)
             available=p[p.public_modal_per_kg.notna()]
             a,b,c=st.columns(3)
             a.metric('Public quotes in selection',f'{len(qf):,}')
-            b.metric('Matched society groups',f'{len(available):,}')
-            c.metric('Groups without unique quote',f'{len(p)-len(available):,}')
+            b.metric('Matched eligible lots',f'{len(available):,}')
+            c.metric('Unmatched eligible lots',f'{len(p)-len(available):,}')
             if not qf.empty:
                 st.subheader('Reported modal prices')
                 qf['Modal INR/kg']=qf.modal_rs_qtl/100
@@ -118,23 +130,23 @@ with tabs[2]:
                 # Mark reported days, not interpolated data or missing-day zeroes.
                 st.plotly_chart(px.scatter(qf,x='date',y='Modal INR/kg',color='Series',hover_data=['market','variety','grade']),width='stretch')
             if available.empty:
-                st.info('No unique quote matches the selected society groups.')
+                st.info('No unique quote matches the selected eligible lots.')
             else:
-                st.subheader('Society gross versus public modal')
-                st.plotly_chart(px.scatter(available,x='public_modal_per_kg',y='gross_per_kg',color='market',hover_data=['variety','size','public_grade','dispatch_date'],labels={'public_modal_per_kg':'Public modal INR/kg','gross_per_kg':'Society gross INR/kg'}),width='stretch')
+                st.subheader('Society net versus public modal')
+                st.plotly_chart(px.scatter(available,x='public_modal_per_kg',y='net_per_kg',color='market',hover_data=['variety','size','public_grade','dispatch_date'],labels={'public_modal_per_kg':'Public modal INR/kg','net_per_kg':'Society net INR/kg'}),width='stretch')
             st.dataframe(p,hide_index=True,width='stretch')
-            st.caption('Blank prices remain missing. Size filter applies to society lots only, not government quotes. No arrivals weighting or imputation.')
+            st.caption('CA store uses the sale-month mean of unique Azadpur daily quotes for the same variety (provisional). Chandigarh lots remain unmatched unless an exact public Chandigarh quote exists. Missing prices are never imputed. Public modal is not grower net; the gap is indicative.')
             st.subheader('Public source coverage')
             st.dataframe(pd.DataFrame([{'Market':m,'Unique quotes':v['valid_unique_rows'],'Days reported':v['days_present'],'Days without records':v['days_missing']} for m,v in oq['coverage'].items()]),hide_index=True,width='stretch')
         except (OSError,ValueError,KeyError) as exc:
             st.error('OGD price import is missing or invalid. Rerun the documented import command.')
     else:
-        p=select(gross,'dispatch_date')
-        available=p[p.public_modal_per_kg.notna()]
-        if available.empty: st.info('No verified matching Apple public-market quotes available. Price gaps stay blank; no imputation.')
-        else: st.plotly_chart(px.scatter(available,x='public_modal_per_kg',y='gross_per_kg',color='market',hover_data=['variety','size','dispatch_date']),width='stretch')
+        q=data('public_prices')
+        q['grade']='Unspecified'
+        p=compare_lots(f,q)
+        st.info('No verified separate OGD price import. Available legacy mapped quotes are used, otherwise lots are unmatched.')
         st.dataframe(p,hide_index=True,width='stretch')
-        st.caption('Public prices converted INR/quintal to INR/kg; exact market, variety and dispatch date only.')
+
 with tabs[3]:
     st.subheader('Agent payment timing')
     st.info('Recorded payment date is not proof of full receipt. Missing or negative delays are not guessed.')

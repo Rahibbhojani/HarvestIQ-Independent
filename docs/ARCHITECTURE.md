@@ -1,6 +1,6 @@
 # HarvestIQ Phase 1 — technical design for review
 
-**Status:** Draft for design approval. This is an AI-assisted independent prototype, not an approved team release. No client data is included in this public document. Further implementation beyond the first slice is paused pending client and team approval; existing exploratory prototype work is not evidence of acceptance.
+**Status:** Draft for design approval. This is an AI-assisted independent prototype, not an approved team release. No client data is included in this public document. Further implementation beyond design corrections and the first slice is paused pending client and team approval; existing exploratory prototype work is not evidence of acceptance.
 
 ## 1. Pipeline
 
@@ -15,7 +15,7 @@ Read-only monthly source files → schema and hash audit → row disposition led
 | `row_ledger.csv`, `monthly_reconciliation.csv` | One disposition per input file/CSV line and counts by source file and disposition. |
 | `lot_measures` | Per-kg gross, commission, freight, labour and net values and deduction ratio from curated lots. |
 | `weekly_metrics` | Volume-weighted measures by market, variety, size and Monday-start week. |
-| `matched_markets` | Azadpur–Parala pairs joined on identical variety, size and week. |
+| `matched_markets` | Azadpur–Parala pairs joined on identical variety, size and week; dashboard also shows comparable groups across mandis. |
 | `public_prices`, `gross_vs_public` | Optional validated price-plus-arrival source, with exact market, variety and date joins; absent benchmarks remain null. |
 | `ogd_price_quotes.csv` | Separate variety/grade-level public price-only input, normalized and deduplicated. |
 | `ogd_arrivals.csv` | Separate all-grade daily market arrivals and weighted modal prices; no allocation to variety/size. |
@@ -32,7 +32,7 @@ Preserve original source bytes and record per-file SHA-256. Verify expected file
 - Validate dates, units, positive quantities and prices, categories, uniqueness of lot keys, nonnegative deductions and the gross-to-net equation.
 - Normalize box and crate weights and price units using documented provisional rules. Check recorded amounts against calculated gross; rounding and reconciliation tolerance require approval.
 - Freight column wins when nonblank; use explicitly stated remarks only if blank. No default market freight. Missing/ambiguous values remain held. Commission and labour assumptions remain subject to approval.
-- Preserve distinct categories until equivalence is approved. A payment date is not proof of full receipt.
+- EL and XL share canonical comparison size XL; the raw source stays unchanged. Other uncertain category equivalences remain separate. A payment date is not proof of full receipt.
 - Validate public source coverage, units, date range and uniqueness; record conflicting quotes and missing days without imputation.
 - Synthetic automated tests cover units, deductions, reconciliation, public imports and freight precedence. Full updated private-data rebuild and acceptance checks must be completed before release.
 
@@ -41,8 +41,8 @@ Preserve original source bytes and record per-file SHA-256. Verify expected file
 - Gross = quantity kg × normalized selling price per kg.
 - Commission, freight and labour are calculated at the applicable rate and deducted from gross.
 - Net = gross − commission − freight − labour; net/kg = net ÷ kg.
-- Market and society aggregates use SUM(net)/SUM(kg), not an unweighted mean. Gross/kg is also volume-weighted. Compare same variety, size and week where eligible matching data exist.
-- Public modal prices are converted from INR/quintal to INR/kg; compare unique market/date/variety matches only. Public grade is not society size and the comparison is indicative. All-grade arrivals remain at market-day grain.
+- Market and society comparisons use SUM(net)/SUM(kg), not an unweighted mean or gross-price ranking. Show commission, freight and labour totals and per kg per market. Gross is only a calculation/reconciliation input. Compare same variety, normalized size and week where eligible matching data exist.
+- Public modal prices are converted from INR/quintal to INR/kg; compare eligible lot net/kg against unique market/date/variety quotes. CA store stays separate and uses the sale-month mean of unique Azadpur daily modal quotes for the same variety (equal weight per reported day, assumption pending approval). Chandigarh uses Chandigarh quotes only; each eligible lot missing a unique quote is explicitly unmatched. Public grade is not society size and the net-vs-modal difference is indicative, not public grower net. All-grade arrivals remain at market-day grain. No imputation.
 - Recorded payment delays and deduction ratios are not proof of full payment or orchard profit.
 
 ## 6. Public market data

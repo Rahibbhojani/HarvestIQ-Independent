@@ -40,7 +40,9 @@ def build(client_zip,out,mapped=None,provenance=None):
     public.to_parquet(out/'public_prices.parquet',index=False)
     ledger.to_csv(out/'row_ledger.csv',index=False)
     months=ledger.groupby(['file','status']).size().unstack(fill_value=0).reset_index()
+    months=months.set_index('file').reindex([m['file'] for m in source['months']],fill_value=0).reset_index()
     months['total_rows']=months.drop(columns='file').sum(axis=1)
+    assert months.total_rows.tolist()==[m['source_rows'] for m in source['months']]
     months.to_csv(out/'monthly_reconciliation.csv',index=False)
     p[['market']].drop_duplicates().sort_values('market').to_parquet(out/'markets.parquet',index=False)
     p[['size']].drop_duplicates().sort_values('size').to_parquet(out/'sizes.parquet',index=False)
@@ -61,7 +63,7 @@ def build(client_zip,out,mapped=None,provenance=None):
     public_matches=con.execute('SELECT count(*) FROM gross_vs_public WHERE public_modal_per_kg IS NOT NULL').fetchone()[0]
     # Aggregate data only, no raw row values.
     issues=ledger.reason_codes.str.split(';').explode().value_counts().to_dict()
-    report={'freight_rule_version':'column_then_remarks_v1','stage':'provisional independent build – client rules not approved','source_rows':len(ledger),'source_hashes':source['months'],'status_counts':ledger.status.value_counts().to_dict(),'reason_counts':issues,'market_quality':quality,
+    report={'freight_rule_version':'column_then_remarks_v1','design_rule_version':'net_el_xl_v2','stage':'provisional independent build – client rules not approved','source_rows':len(ledger),'source_hashes':source['months'],'status_counts':ledger.status.value_counts().to_dict(),'reason_counts':issues,'market_quality':quality,
             'measures':dict(zip(['lots','kg','gross','net','net_per_kg'],summary)),
             'matched_weekly_pairs':matches,'public_quote_matches':public_matches,
             'release_ready':False,'release_blockers':['Client design and outstanding rule approvals','Member identity and full payment definition unresolved','Public price provenance and actual coverage review','Team repository and release acceptance']}

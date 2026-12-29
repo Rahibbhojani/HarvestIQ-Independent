@@ -32,17 +32,40 @@ class OGDTests(unittest.TestCase):
             self.assertEqual(report['coverage']['Azadpur']['days_missing'],363)
             public,_=load_quotes(root)
             lots=pd.DataFrame([{'market':'Azadpur','variety':'Royal Delicious','size':'M',
-                  'dispatch_date':day,'quantity_kg':100,'gross_value':9000}
-                  for day in ['2026-08-05','2026-08-06','2026-08-07']])
+                  'dispatch_date':day,'quantity_kg':100,'net_value':8500,'commission':300,'freight':100,'labour':100,'lot_code':f'LOT{i:05}'}
+                  for i,day in enumerate(['2026-08-05','2026-08-06','2026-08-07'])])
             g=compare_lots(lots,public)
             self.assertEqual(len(g),3)
             self.assertEqual(g.public_modal_per_kg.notna().sum(),1)
-            self.assertEqual(g.loc[0,'gross_gap_per_kg'],10)
+            self.assertEqual(g.loc[0,'net_gap_per_kg'],5)
             self.assertEqual(g.loc[0,'public_grade'],'Grade A')
             self.assertTrue(g.loc[1:,'public_modal_per_kg'].isna().all())
             (root/'ogd_price_quotes.csv').write_text('corrupt')
             with self.assertRaises(ValueError):
                 load_quotes(root)
+
+    def test_ca_month_and_chandigarh_unmatched(self):
+        public=pd.DataFrame([
+            dict(date='2026-08-01',market='Azadpur',variety='Royal Delicious',grade='A',modal_rs_qtl=8000),
+            dict(date='2026-08-20',market='Azadpur',variety='Royal Delicious',grade='A',modal_rs_qtl=10000),
+            dict(date='2026-09-01',market='Azadpur',variety='Royal Delicious',grade='A',modal_rs_qtl=12000),
+            dict(date='2026-08-05',market='Chandigarh',variety='Royal Delicious',grade='A',modal_rs_qtl=7000),
+        ])
+        base=dict(variety='Royal Delicious',size='XL',quantity_kg=100,net_value=6000,commission=400,freight=200,labour=100)
+        lots=pd.DataFrame([dict(base,lot_code='LOT00001',market='CA store',dispatch_date='2026-08-05'),
+            dict(base,lot_code='LOT00002',market='Chandigarh',dispatch_date='2026-08-06'),
+            dict(base,lot_code='LOT00003',market='Chandigarh',dispatch_date='2026-08-05')])
+        r=compare_lots(lots,public)
+        self.assertEqual(len(r),3)
+        self.assertEqual(r.loc[0,'public_modal_per_kg'],90)
+        self.assertEqual(r.loc[0,'net_gap_per_kg'],-30)
+        self.assertEqual(r.loc[0,'benchmark_days'],2)
+        self.assertTrue(pd.isna(r.loc[1,'public_modal_per_kg']))
+        self.assertEqual(r.loc[2,'public_modal_per_kg'],70)
+        self.assertEqual(r.loc[2,'benchmark_market'],'Chandigarh')
+        empty=compare_lots(lots,public.iloc[:0])
+        self.assertEqual(len(empty),3)
+        self.assertTrue(empty.public_modal_per_kg.isna().all())
 
 if __name__=='__main__':
     unittest.main()

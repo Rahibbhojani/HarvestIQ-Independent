@@ -12,7 +12,7 @@ from .metrics import kilograms,gross_per_kg,net_realisation
 
 MAP_MARKET={'azadpur':'Azadpur','delhi azadpur':'Azadpur','parala':'Parala','bhattakufar':'Bhattakufar','shimla (bhattakufar)':'Bhattakufar','chandigarh':'Chandigarh','ca store':'CA store'}
 MAP_VARIETY={k:v for v,ks in {'Royal Delicious':['royal','rd','delicious','royal delicious'],'Red Gold':['red gold','rg'],'Gala':['gala','galla'],'Royal Gala':['royal gala'],'Granny Smith':['granny','gs','granny smith'],'Golden':['golden']}.items() for k in ks}
-MAP_GRADE={'el':'EL','extra large':'EL','xl':'XL','l':'L','large':'L','m':'M','medium':'M','s':'S','small':'S','es':'ES','extra small':'ES','pittu':'Pittu','pitto':'Pittu'}
+MAP_GRADE={'el':'XL','extra large':'XL','xl':'XL','l':'L','large':'L','m':'M','medium':'M','s':'S','small':'S','es':'ES','extra small':'ES','pittu':'Pittu','pitto':'Pittu'}
 OUT=['lot_code','source_month','dispatch_date','week_start','market','variety','size','agent_code','quantity_kg','gross_value','commission','freight','labour','net_value','payment_days','payment_status','amount_relative_error']
 LEDGER=['file','csv_line','status','reason_codes']
 
@@ -32,7 +32,7 @@ def normalize(r,lot,agent):
     size=MAP_GRADE.get(r['GRADE'].lower().strip())
     dt=parse_date(r['TXN_DATE'])
     if not all((market,variety,size,dt)): return None,['invalid_or_unknown_category_or_dispatch_date'],[]
-    if size in {'EL','XL'}: corrections.append('EL_XL_kept_separate_pending_approval')
+    if r['GRADE'].strip().lower() in {'el','extra large'}: corrections.append('EL_XL_combined_client_rule')
     if not all(positive(r[c]) for c in ('QTY','RATE','AMOUNT')): return None,['invalid_numeric_value'],[]
     try:
         kg=kilograms(r['QTY'],r['UNIT'].lower().strip())
@@ -106,5 +106,8 @@ def load_and_clean(path):
         p['payment_days']=pd.to_numeric(p['payment_days'],errors='coerce').astype('float64')
     l=pd.DataFrame(ledger,columns=LEDGER)
     assert len(l)==summary['totals']['source_rows']
+    assert not l.duplicated(['file','csv_line']).any()
+    assert set(zip(l.file,l.csv_line))==set(lookup)
+    assert l.loc[l.status=='set_aside','reason_codes'].str.len().gt(0).all()
     assert len(p)==l.status.isin(['loaded','loaded_with_correction']).sum()
     return p,l,summary

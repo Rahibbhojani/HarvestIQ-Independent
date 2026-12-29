@@ -44,6 +44,12 @@ def test_unresolved_freight(column,remarks,reason):
     result,errors,_=normalize(r,'LOT00001','AG001')
     assert result is None and reason in errors
 
+def test_el_xl_equivalence():
+    for grade in ['EL','XL','Extra Large']:
+        r=synthetic();r['GRADE']=grade
+        result,errors,_=normalize(r,'LOT00001','AG001')
+        assert not errors and result['size']=='XL'
+
 def fixture_zip(path):
     row=synthetic()
     with zipfile.ZipFile(path,'w') as z:
@@ -59,6 +65,10 @@ def test_build(tmp_path):
     out=tmp_path/'out';r=build(p,out)
     assert r['source_rows']==3 and r['measures']['lots']==2
     assert r['status_counts']['set_aside']==1
+    ledger=pd.read_csv(out/'row_ledger.csv')
+    assert len(ledger)==3 and not ledger.duplicated(['file','csv_line']).any()
+    assert ledger.loc[ledger.status=='set_aside','reason_codes'].notna().all()
+    assert len(pd.read_csv(out/'monthly_reconciliation.csv'))==12
     assert r['matched_weekly_pairs']==1 and r['public_quote_matches']==0
     assert pd.read_parquet(out/'gross_vs_public.parquet').public_modal_per_kg.isna().all()
     data=pd.read_parquet(out/'pattis.parquet')

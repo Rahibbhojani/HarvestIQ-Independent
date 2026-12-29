@@ -19,7 +19,9 @@ FROM weekly_metrics a JOIN weekly_metrics b USING(variety,size,week_start)
 WHERE a.market='Azadpur' AND b.market='Parala';
 CREATE OR REPLACE VIEW gross_vs_public AS
 SELECT a.market,a.variety,a.size,a.dispatch_date,sum(a.quantity_kg) AS kg,
-sum(a.gross_value)/sum(a.quantity_kg) AS gross_per_kg,p.modal_rs_qtl/100 AS public_modal_per_kg,
+sum(a.gross_value)/sum(a.quantity_kg) AS gross_per_kg,
+sum(a.net_value)/sum(a.quantity_kg) AS net_per_kg,p.modal_rs_qtl/100 AS public_modal_per_kg,
+sum(a.net_value)/sum(a.quantity_kg)-p.modal_rs_qtl/100 AS net_gap_per_kg,
 sum(a.gross_value)/sum(a.quantity_kg)-p.modal_rs_qtl/100 AS gross_gap_per_kg,
 CASE WHEN p.modal_rs_qtl IS NULL THEN 'No verified matching quote' ELSE 'Matched by exact market, variety and day' END AS match_status
 FROM lot_measures a LEFT JOIN public_prices p ON a.market=p.market AND lower(a.variety)=lower(p.variety)

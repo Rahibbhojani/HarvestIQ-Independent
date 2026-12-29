@@ -9,7 +9,7 @@ SCHEMA=pa.DataFrameSchema({
 'week_start':Column(str,Check.str_matches(r'^20\d\d-\d\d-\d\d$')),
 'market':Column(str,Check.isin(['Azadpur','Parala','Bhattakufar','Chandigarh','CA store'])),
 'variety':Column(str,Check.isin(['Royal Delicious','Gala','Royal Gala','Red Gold','Golden','Granny Smith'])),
-'size':Column(str,Check.isin(['EL','XL','L','M','S','ES','Pittu'])),
+'size':Column(str,Check.isin(['XL','L','M','S','ES','Pittu'])),
 'agent_code':Column(str,Check.str_matches(r'^AG\d{3}$'),nullable=True),
 'quantity_kg':Column(float,Check.gt(0)),
 'gross_value':Column(float,Check.gt(0)),
