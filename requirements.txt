@@ -1,0 +1,7 @@
+pandas>=2.2,<3
+pyarrow>=16,<27
+duckdb>=1.2,<3
+pandera[pandas]>=0.24,<0.38
+streamlit>=1.69,<2
+plotly>=6,<8
+pytest>=8,<10

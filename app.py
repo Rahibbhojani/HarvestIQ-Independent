@@ -1,0 +1,118 @@
+"""Streamlit client analytics. Local/private use until data approvals are received."""
+from pathlib import Path
+import json
+import pandas as pd
+import streamlit as st
+import plotly.express as px
+
+ROOT=Path(__file__).resolve().parent
+OUT=ROOT/'outputs'
+st.set_page_config(page_title='HarvestIQ | Market Analytics',page_icon='🍎',layout='wide')
+st.markdown("""
+<style>
+[data-testid="stAppViewContainer"] {background:#f5f7f3}
+[data-testid="stHeader"] {background:transparent}
+[data-testid="stSidebar"] {background:#e9efe6}
+[data-testid="stMetric"] {background:#fff;border:1px solid #d9e4d4;padding:1rem;border-radius:12px}
+h1,h2,h3 {letter-spacing:-.025em;color:#203b2c}
+.block-container {padding-top:2rem}
+</style>
+""",unsafe_allow_html=True)
+st.title('HarvestIQ')
+st.caption('APPLE SALES REALISATION  •  DEC 2025 – NOV 2026')
+if not (OUT/'quality_report.json').exists():
+    st.warning('No local build found. Run the pipeline with the original private client ZIP, then reload.')
+    st.code('python -m harvestiq.build --client-zip data/raw/KHAGS_apple_pattis_Dec25_Nov26.zip')
+    st.stop()
+@st.cache_data
+def read_data(name,mtime):
+    return pd.read_parquet(OUT/f'{name}.parquet')
+def data(name):
+    p=OUT/f'{name}.parquet'
+    return read_data(name,p.stat().st_mtime_ns)
+report=json.loads((OUT/'quality_report.json').read_text())
+st.warning('PROVISIONAL ANALYSIS — excludes rows awaiting business-rule confirmation; not a complete year or accepted release.')
+lots=data('lot_measures')
+weekly=data('weekly_metrics')
+matched=data('matched_markets')
+gross=data('gross_vs_public')
+delays=data('agent_delays')
+st.sidebar.title('Filter analysis')
+markets=st.sidebar.multiselect('Market',sorted(lots.market.unique()),default=sorted(lots.market.unique()))
+varieties=st.sidebar.multiselect('Variety',sorted(lots.variety.unique()),default=sorted(lots.variety.unique()))
+sizes=st.sidebar.multiselect('Size',sorted(lots['size'].unique()),default=sorted(lots['size'].unique()))
+ds=pd.to_datetime(lots.dispatch_date)
+interval=st.sidebar.date_input('Dispatch period',(ds.min().date(),ds.max().date()))
+def select(f,date_col,market=True):
+    result=f[f.variety.isin(varieties)&f['size'].isin(sizes)].copy()
+    if market: result=result[result.market.isin(markets)]
+    if len(interval)==2: result=result[pd.to_datetime(result[date_col]).dt.date.between(*interval)]
+    return result
+f=select(lots,'dispatch_date')
+if f.empty:
+    st.info('No lots match these filters.')
+    st.stop()
+kg=f.quantity_kg.sum(); grossval=f.gross_value.sum(); net=f.net_value.sum()
+a,b,c,d=st.columns(4)
+a.metric('Included lots',f'{len(f):,}')
+b.metric('Volume (kg)',f'{kg:,.0f}')
+c.metric('Gross / kg',f'₹{grossval/kg:,.2f}')
+d.metric('Net / kg',f'₹{net/kg:,.2f}')
+tabs=st.tabs(['Market performance','Matched markets','Public benchmark','Payment timing','Data quality'])
+green='#34734c'
+with tabs[0]:
+    st.subheader('Realisation after deductions')
+    g=f.groupby('market',as_index=False)[['quantity_kg','gross_value','net_value','commission','freight','labour']].sum()
+    g['Gross / kg']=g.gross_value/g.quantity_kg; g['Net / kg']=g.net_value/g.quantity_kg
+    chart=g.melt(id_vars='market',value_vars=['Gross / kg','Net / kg'],var_name='Measure',value_name='₹/kg')
+    fig=px.bar(chart,x='market',y='₹/kg',color='Measure',barmode='group',color_discrete_sequence=['#a5b9a1',green])
+    st.plotly_chart(fig,width="stretch")
+    st.caption('Volume-weighted figures, not an unweighted average of lots. Markets may have different variety/size/week mixes; use Matched markets for a fair comparison.')
+    st.dataframe(g[['market','quantity_kg','Gross / kg','Net / kg','commission','freight','labour']],hide_index=True,width="stretch")
+    st.subheader('Weekly market volume')
+    f2=f.groupby(['week_start','market'],as_index=False).quantity_kg.sum()
+    st.plotly_chart(px.line(f2,x='week_start',y='quantity_kg',color='market',markers=True,labels={'week_start':'Week beginning','quantity_kg':'kg'}),width="stretch")
+    size_mix=f.groupby(['variety','size'],as_index=False).quantity_kg.sum()
+    size_mix['share']=size_mix.quantity_kg/size_mix.groupby('variety').quantity_kg.transform('sum')
+    st.subheader('Size share by variety')
+    st.plotly_chart(px.bar(size_mix,x='variety',y='share',color='size',labels={'share':'Share by weight'}),width="stretch")
+with tabs[1]:
+    st.subheader('Azadpur versus Parala')
+    st.caption('Exact variety, size and Monday-start week matches; both markets must have eligible lots. Date filter is applied to week start.')
+    m=select(matched,'week_start',market=False)
+    if not {'Azadpur','Parala'}.issubset(markets): st.info('Select both Azadpur and Parala in the market filters.')
+    elif m.empty: st.info('No matched market pair for selection.')
+    else:
+        st.dataframe(m,hide_index=True,width="stretch")
+        m2=m.copy();m2['stratum']=m2['variety']+' · '+m2['size']+' · '+m2['week_start']
+        st.plotly_chart(px.bar(m2,x='stratum',y='azadpur_minus_parala',color='azadpur_minus_parala',color_continuous_scale=['#b56b4a','#e7e7e7',green],labels={'azadpur_minus_parala':'Azadpur less Parala (₹/kg)','stratum':'Matched group'}),width="stretch")
+    st.caption('EL and XL remain separate pending client decision. No causal or comparative claim outside matched groups.')
+with tabs[2]:
+    st.subheader('Daily public mandi benchmark')
+    p=select(gross,'dispatch_date')
+    available=p[p.public_modal_per_kg.notna()]
+    if available.empty: st.info('No verified matching Apple public-market quotes available. Price gaps stay blank; no imputation.')
+    else: st.plotly_chart(px.scatter(available,x='public_modal_per_kg',y='gross_per_kg',color='market',hover_data=['variety','size','dispatch_date']),width="stretch")
+    st.dataframe(p,hide_index=True,width="stretch")
+    st.caption('Public prices converted ₹/quintal → ₹/kg; exact market, variety and dispatch date only.')
+with tabs[3]:
+    st.subheader('Agent payment timing')
+    st.info('Recorded payment date is not proof of full receipt. Missing or negative delays are not guessed.')
+    d2=f.groupby('agent_code',dropna=False).agg(lots=('lot_code','count'),dated_lots=('payment_days','count'),median_days=('payment_days','median'),mean_days=('payment_days','mean')).reset_index()
+    d2['agent_code']=d2.agent_code.fillna('Unassigned')
+    st.dataframe(d2,hide_index=True,width="stretch")
+    d3=d2.dropna(subset=['median_days']).sort_values('median_days',ascending=False)
+    if not d3.empty: st.plotly_chart(px.bar(d3.head(20),x='agent_code',y='median_days',labels={'agent_code':'Agent alias','median_days':'Median recorded days'}),width="stretch")
+with tabs[4]:
+    st.subheader('Reconciliation and source status')
+    a,b,c=st.columns(3)
+    a.metric('Source rows',f'{report["source_rows"]:,}')
+    b.metric('Loaded with rules',f'{report["measures"]["lots"]:,}')
+    c.metric('Set aside',f'{report["status_counts"].get("set_aside",0):,}')
+    st.dataframe(pd.read_csv(OUT/'monthly_reconciliation.csv'),hide_index=True,width="stretch")
+    reasons=pd.DataFrame(report['reason_counts'].items(),columns=['Issue or rule','Count']).sort_values('Count',ascending=False)
+    st.dataframe(reasons,hide_index=True,width="stretch")
+    st.caption('Reason counts overlap; row statuses reconcile exactly.')
+    coverage=report['market_quality']['coverage']
+    if coverage: st.dataframe(pd.DataFrame([{'Market':m,'Days present':v['days_present'],'Days missing':v['days_missing']} for m,v in coverage.items()]),hide_index=True,width="stretch")
+    st.caption('Member-specific view unavailable until source member identifier and access control are agreed; no farmer names or phone numbers are included.')
